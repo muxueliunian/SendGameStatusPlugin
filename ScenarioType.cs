@@ -8,6 +8,7 @@ internal enum ScenarioType
     Cook = 8,
     Mecha = 9,
     Legend = 10,
+    Pioneer = 11,
     Onsen = 12,
     Ramen = 14,
     Festa = 15

@@ -25,6 +25,7 @@ public partial class SendGameStatusPlugin : IPlugin
         GameStatusOutput.Configure(Path.Combine("PluginData", "SendGameStatusPlugin"));
         // 上一进程遗留的散帧先只登记、不打包：等确定「活动局不是它」时才收口。
         GamePackBoundary.Initialize();
+        RegisterPioneer(context);
 
         // Legend 维持原 priority=2 注册。
         context.Analyzers.Register<SingleModeLegendCheckEventResponse>(

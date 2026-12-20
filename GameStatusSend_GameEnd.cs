@@ -280,19 +280,21 @@ internal static class ActionLog
         if (common is null)
             return;
 
+        var fields = new Dictionary<string, object?>();
+        foreach (var field in common.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+            fields[field.Name] = field.GetValue(common);
+
+        var currentTurn = fields.Remove("current_turn", out var value) && value is int turn ? turn : 0;
+        Record(endpoint, currentTurn, fields, requestId);
+    }
+
+    // 无 common 的剧本专属请求必须显式选择字段，不能反射整个请求（含账号信息）。
+    internal static void Record(string endpoint, int currentTurn, Dictionary<string, object?> fields, Guid requestId)
+    {
         lock (Gate)
         {
             if (!SeenRequestIds.Add(requestId))
                 return;
-
-            var fields = new Dictionary<string, object?>();
-            foreach (var field in common.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
-                fields[field.Name] = field.GetValue(common);
-
-            var currentTurn = fields.TryGetValue("current_turn", out var value) && value is int turn
-                ? turn
-                : 0;
-            fields.Remove("current_turn");
 
             var action = new Dictionary<string, object?>
             {

@@ -57,12 +57,17 @@ internal static class GameStatusOutput
     {
         Directory.CreateDirectory(directory);
         var charaId = GetSingleModeCharaId(payload);
-        var sequence = NextSequence(charaId, turn);
-
-        var fileName = sequence > 1
-            ? $"game{charaId}_turn{turn}_{sequence}.json"
-            : $"game{charaId}_turn{turn}.json";
-        var turnPath = Path.Combine(directory, fileName);
+        // 重启后内存序号归零。保留同一回合已写的行动、规划和读档帧。
+        string turnPath;
+        do
+        {
+            var sequence = NextSequence(charaId, turn);
+            var fileName = sequence > 1
+                ? $"game{charaId}_turn{turn}_{sequence}.json"
+                : $"game{charaId}_turn{turn}.json";
+            turnPath = Path.Combine(directory, fileName);
+        }
+        while (File.Exists(turnPath));
         var currentTurnPath = Path.Combine(directory, "thisTurn.json");
 
         Exception? lastException = null;

@@ -1,12 +1,22 @@
 # SendGameStatusPlugin
 
-将育成回合状态转换为供本机 AI 程序读取的 JSON 文件。当前处理 L'Arc、U.A.F.、大丰食祭、机械、传说、温泉、拉面和骏大祭剧本，状态内容包括回合、基础属性、体力、干劲、技能点、支援卡与训练分布，以及对应剧本的附加数据。
+将育成回合状态转换为供本机 AI 程序读取的 JSON 文件。当前处理 L'Arc、U.A.F.、大丰食祭、机械、传说、无人岛、温泉、拉面和骏大祭剧本，状态内容包括回合、基础属性、体力、干劲、技能点、支援卡与训练分布，以及对应剧本的附加数据。
 
 ## 输入与输出
 
 插件读取 UmamusumeResponseAnalyzer 捕获的育成响应，并依赖 EventLoggerPlugin 提供回合记录。只在响应包含可用的育成主页状态时输出；待处理事件、比赛中间状态和重复回合等情况由各剧本分析器决定是否输出。
 
-JSON 写入 `PluginData/SendGameStatusPlugin/`：`thisTurn.json` 保存最近一次状态，`game<育成ID>_turn<回合>.json` 保存首次输出；同一育成、同一回合的后续输出依次添加 `_2`、`_3` 等序号。回合从 `0` 开始，序号计数仅在进程内保存。文件通过临时文件替换方式写入；连续 10 次写入失败时抛出 `IOException`。
+JSON 写入 `PluginData/SendGameStatusPlugin/`。`thisTurn.json` 保存最近一次状态，`game<育成ID>_turn<回合>.json` 保存首次输出。同一育成、同一回合的后续输出依次添加 `_2`、`_3` 等序号。回合从 `0` 开始，插件重启后跳过已有文件。文件通过临时文件替换方式写入，连续 10 次写入失败时抛出 `IOException`。
+
+通用段的 `properGround`、`properDistance`、`properStyle` 分别按草/泥、短/英/中/长、逃/先/差/追输出游戏适性原值。
+
+**台服无人岛**使用 `baseGame.scenarioId=11`、`pioneer.version=1`。每个稳定行动点输出 `stage=train`。建设规划点输出 `stage=plan`，T3 在当日行动前，T12、24、36、48 在当日行动和评价会之后。待处理事件、比赛中间态、终局不写决策帧。文件名和 `baseGame.turn` 从 0 开始，`pioneer` 内的游戏回合均从 1 开始。
+
+- `chara_info` 保留展示值、原始适性、技能、卡槽、突破与经验。支援卡仅保留育成字段。`home_info` 包含主页指令、站位、灵感和训练增量，另从同一份台服响应补读宿主 DTO 未收录的 `level` 与 `disable_command_id_array`。`race_condition_array` 只保留节目号。`pioneer_data_set` 提供设施、建设计划、发展 Pt、评价、PJ、海之家与岛训数据。
+- `history` 按已经观测的响应累计。普通训练成功数见 `train_click_counts`，普通和合宿五训成功前的站位与牵绊见 `trains`。另含技能开销、赛果、塔克剧情与选择、当日和次日擅长率、岛训券。合宿沿用入营前库存，T73 起失效。目标赛对当日效果的限制由消费端结合赛程判断。
+- 外出请求给出指令组，服务端返回具体的外出结果。插件核对行动前主页上的组及可用状态，排除训练结果。训练和岛训仍逐项核对具体指令号。只有行动前主页及响应足以确认的休息、保健室、已知的单个非塔克剧情和有赛果的报名可以不依赖请求。
+- 同一请求的重发只处理一次。重启后仅从同一决策点的完整 `thisTurn.json` 恢复，核对局号、回合、阶段、育成马和卡组。读档时另核对技能点与粉丝。若重启后直接行动，按请求回合核对可用指令，普通指令核对行动前体力，岛训核对库存和主页限制，报名核对节目号，再用原站位和牵绊结算。仅恢复无人岛的决策历史，终局的动作列表仍只覆盖本次进程。
+- 中途接入、跨日丢失行动或缺少关键事件时，`history.complete=false`，`history.incomplete_reason` 标明首个缺失的回合与原因。旧帧可省略原因。消费端应拒绝依赖未知历史的建议。
 
 拉面剧本使用 `scenarioId=14`。`baseGame.source` 区分 `load`、`command`、`event` 和 `special`；命令响应的 `playing_state >= 10` 记为 `special`，中间命令状态跳过输出。RamenScenarioAnalyzer 可用时读取其进程内快照补充地区、诀窍基础增量与检查点分数，快照缺失不阻止输出。`last_ramen=-1` 表示尚未品尝。
 
@@ -21,7 +31,7 @@ JSON 写入 `PluginData/SendGameStatusPlugin/`：`thisTurn.json` 保存最近一
 终局帧在原有终局字段之外，顶层增加两个字段：
 
 - `actionSchemaVersion`：动作段结构版本，当前为 `1`。消费端靠它区分带采集的新帧与历史老帧；历史局包无此字段时读不到动作应回退到状态差推断，不能当作「玩家没动作」。
-- `actions`：玩家实际动作序列，**即使为空也输出 `[]`**。`exec_command` / `check_event` / `race_entry` 三类请求在进程内按到达顺序累积（宿主 `dispatchGate` 串行派发，数组下标即真实点击顺序），只有正常终局才一次性落盘；全程不写中间文件、不进决策链路。
+- `actions` 是玩家实际动作序列，即使为空也输出 `[]`。通用请求为 `exec_command` / `check_event` / `race_entry`。无人岛另记 `shima_training_exec` 和 `planning`，后者携带按 `priority` 排序的 `planning_info_array`。按请求到达顺序累积，正常终局时一次性落盘。
 
 `actions[]` 元素为 `turn`（**0 基**，`= current_turn - 1`，与 `game<育成ID>_turn<回合>.json` 同口径）、`endpoint`（端点尾段短名）加上请求 `xxx_request_common` 的全部 public 字段按协议原名（snake_case）展平，例如 `command_type` / `command_id` / `event_id` / `choice_number` / `program_id`；`current_turn` 已由 `turn` 承载，不重复落盘。只记协议原值，**不做语义分类**（`command_type` 取值表待真机采样后再定）。`RequestId` 只用作进程内去重键，不写入 JSON。`actions` 的语义是「本次插件进程内捕获到的动作序列」：中途加载或断线重连的前半局天然缺失，消费方不得把某回合没有动作解读成玩家没操作。终局帧只写第一份，之后结算画面的请求不再记入。
 
@@ -59,6 +69,8 @@ JSON 写入 `PluginData/SendGameStatusPlugin/`：`thisTurn.json` 保存最近一
 git -c core.longpaths=true submodule update --init --recursive
 dotnet build .\SendGameStatusPlugin.csproj -c Release -m:1 -p:RuntimeIdentifier=win-x64 -p:SelfContained=false -p:PlatformTarget=AnyCPU -p:DeployUraPluginToLocalAppDataOnBuild=false
 ```
+
+如果锁定的 EventLoggerPlugin 源码不可用，先初始化另外两个分析器子模块。将支持 `EventLogger.CurrentRun` 和 `LastRun` 的发行包解压，以上述构建命令追加 `-p:EventLoggerPluginPath=相对或绝对路径/EventLoggerPlugin.dll`。运行时需同时安装对应发行包。仅凭版本号无法区分是否有这两个接口，已验证 UmaSimData 的 2026.11.20 发行包搭配 URA SDK 2026.12.4。
 
 ## 验证与发布
 

@@ -56,6 +56,9 @@ namespace SendGameStatusPlugin
 
         public int[] fiveStatus;//五维属性，1200以上不减半
         public int[] fiveStatusLimit;//五维属性上限，1200以上不减半
+        public int[] properGround;   // 草、泥
+        public int[] properDistance; // 短、英、中、长
+        public int[] properStyle;    // 逃、先、差、追
         public int skillPt;//技能点
         public int skillScore;//已买技能的分数
         public int totalHints; // 总共Hint等级
@@ -253,22 +256,24 @@ namespace SendGameStatusPlugin
         {
         }
 
-        private GameStatusSend_Base(CheckEventContext @event, EventLoggerRoundSnapshot round)
+        internal GameStatusSend_Base(CheckEventContext @event, EventLoggerRoundSnapshot round)
         {
             islegal = false;
             single_mode_chara_id = @event.data.chara_info.single_mode_chara_id;
             playing_state = @event.data.chara_info.playing_state;
 
-            //if(@event.data.race_start_info != null)
-            isRacing = true;
-            for (var i = 0; i < 5; i++)
-            {
-                isRacing &= (@event.data.home_info.command_info_array[i].is_enable == 0);
-            }
+            // 无人岛的目标赛可能只有比赛指令，不能假定前五项始终存在。
+            isRacing = @event.data.home_info.command_info_array.Take(5).All(x => x.is_enable == 0);
 
             islegal = true;
             umaId = @event.data.chara_info.card_id;
             umaStar = @event.data.chara_info.rarity;
+            var chara = @event.data.chara_info;
+            properGround = [chara.proper_ground_turf, chara.proper_ground_dirt];
+            properDistance = [chara.proper_distance_short, chara.proper_distance_mile,
+                chara.proper_distance_middle, chara.proper_distance_long];
+            properStyle = [chara.proper_running_style_nige, chara.proper_running_style_senko,
+                chara.proper_running_style_sashi, chara.proper_running_style_oikomi];
             //turn
             var turnNum = @event.data.chara_info.turn;//游戏里回合数从1开始
             turn = turnNum - 1;//ai里回合数从0开始
@@ -360,7 +365,8 @@ namespace SendGameStatusPlugin
             cardId = new int[6];
 
             zhongMaBlueCount = new int[5];
-            //用属性上限猜蓝因子个数
+            // 无人岛没有可靠的开局蓝因子来源，不从局中上限反推。
+            if (@event.data.chara_info.scenario_id != (int)ScenarioType.Pioneer)
             {
                 var defaultLimit = GameGlobal.FiveStatusLimit[@event.data.chara_info.scenario_id];
                 double factor = 16;//每个三星因子可以提多少上限
@@ -487,16 +493,19 @@ namespace SendGameStatusPlugin
                 var trainId = GameGlobal.ToTrainIndex[train.command_id];
 
                 var j = 0;
-                foreach (var p in train.training_partner_array)
+                foreach (var p in train.training_partner_array ?? [])
                 {
-                    var personIdUmaAi = p == 102 ? 6 : p == 103 ? 7 : p >= 1000 ? 8 : p - 1;
+                    // 旧版五格面板的容量固定；剧本段保留原始完整名单。
+                    if (j == personDistribution.GetLength(1))
+                        break;
+                    var personIdUmaAi = p == 102 ? 6 : p == 103 ? 7 : p == 113 || p >= 1000 ? 8 : p - 1;
                     personDistribution[trainId, j] = personIdUmaAi;
                     j += 1;
                 }
-                foreach (var p in train.tips_event_partner_array)
+                foreach (var p in train.tips_event_partner_array ?? [])
                 {
-
-                    persons[p - 1].isHint = true;
+                    if (p >= 1 && p <= persons.Length)
+                        persons[p - 1].isHint = true;
                 }
             }
 
